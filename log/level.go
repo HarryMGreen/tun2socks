@@ -25,6 +25,9 @@ func ParseLevel(text string) (Level, error) {
 	switch text {
 	case "silent", "SILENT":
 		return SilentLevel, nil
+	case "warning", "WARNING":
+		// zapcore only knows "warn"; clients (e.g. clash) may say "warning".
+		return WarnLevel, nil
 	default:
 		return zapcore.ParseLevel(text)
 	}
