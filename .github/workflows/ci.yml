@@ -1,67 +1,84 @@
-name: Test
-
-concurrency:
-  group: test-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+name: CI
 
 on:
   push:
     branches:
-      - 'main'
+      - "main"
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  unit:
-    name: Unit Test
+  golangci-lint:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Setup Go
-        uses: actions/setup-go@v7
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           check-latest: true
-          go-version-file: 'go.mod'
+          go-version: stable
 
-      - name: Run unit test
-        run: |
-          go test ./...
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: latest
 
-  build:
-    name: Build Test
-    needs: unit
+  unit-test:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          check-latest: true
+          go-version: stable
+
+      - name: Run Go tests
+        run: go test ./...
+
+  build:
+    needs: unit-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - name: Setup Go
-        uses: actions/setup-go@v7
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           check-latest: true
-          go-version-file: 'go.mod'
+          go-version: stable
 
       - name: Run Go build
         run: make -j all
 
-      - name: Run docker build
+      - name: Build Docker image
         run: docker build -t tun2socks:build .
 
       - name: Save image tarball
         run: docker save -o tun2socks-build.tar tun2socks:build
 
       - name: Upload image tarball
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tun2socks-build-image
           path: tun2socks-build.tar
           retention-days: 1
 
-  e2e:
-    name: E2E Test (${{ matrix.protocol }})
+  e2e-test:
+    name: e2e-test (${{ matrix.protocol }})
     needs: build
     runs-on: ubuntu-latest
     strategy:
@@ -111,11 +128,11 @@ jobs:
       APP_TESTER: tester
       APP_TUN2SOCKS: tun2socks
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download image tarball
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tun2socks-build-image
 
@@ -190,7 +207,7 @@ jobs:
 
       - name: Check readiness
         run: |
-          for i in $(seq 1 10); do
+          for _ in $(seq 1 10); do
             if curl -fsS --max-time 2 -o /dev/null "http://localhost:${RESTAPI_PORT}"; then
               exit 0
             fi

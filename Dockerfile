@@ -1,19 +1,41 @@
-FROM golang:alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:alpine AS builder
+
+RUN apk add --no-cache make git
 
 WORKDIR /src
 COPY . /src
 
-RUN apk add --update --no-cache make git \
-    && make tun2socks
+ARG TARGETOS TARGETARCH TARGETVARIANT
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
+    make tun2socks
 
 FROM alpine:latest
-LABEL org.opencontainers.image.source="https://github.com/xjasonlyu/tun2socks"
 
-COPY docker/entrypoint.sh /entrypoint.sh
+COPY --chmod=755 docker/entrypoint.sh /entrypoint.sh
 COPY --from=builder /src/build/tun2socks /usr/bin/tun2socks
 
-RUN apk add --update --no-cache iptables iproute2 tzdata \
-    && chmod +x /entrypoint.sh
+RUN apk add --no-cache iptables iproute2 tzdata
+
+# set up a symlink farm to switch to legacy iptables via PATH
+RUN set -eux; \
+    apk add --no-cache iptables-legacy; \
+    mkdir -p /usr/local/sbin/.iptables-legacy; \
+    for f in \
+        iptables \
+        iptables-save \
+        iptables-restore \
+        ip6tables \
+        ip6tables-save \
+        ip6tables-restore \
+    ; do \
+        b="$(command -v "${f/tables/tables-legacy}")"; \
+        "$b" --version; \
+        ln -svT "$b" "/usr/local/sbin/.iptables-legacy/$f"; \
+    done; \
+    export PATH="/usr/local/sbin/.iptables-legacy:$PATH"; \
+    iptables --version | grep legacy
 
 ENV TUN=tun0
 ENV ADDR=198.18.0.1/15
@@ -29,5 +51,6 @@ ENV MULTICAST_GROUPS=
 ENV EXTRA_COMMANDS=
 ENV TUN_INCLUDED_ROUTES=
 ENV TUN_EXCLUDED_ROUTES=
+ENV IPTABLES_LEGACY=
 
 ENTRYPOINT ["/entrypoint.sh"]
