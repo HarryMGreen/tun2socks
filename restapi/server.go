@@ -3,9 +3,11 @@ package restapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -25,6 +27,14 @@ var (
 	}
 
 	_endpoints = make(map[string]http.Handler)
+
+	// _listenerMu guards _listener, the listener the running server (if
+	// any) serves on. Stop closes it so http.Serve returns and the
+	// address is free for the next Start; without that, every restart
+	// of the owning engine fails to re-listen and the stale server
+	// outlives the engine it reported on.
+	_listenerMu sync.Mutex
+	_listener   net.Listener
 )
 
 func registerEndpoint(pattern string, handler http.Handler) {
@@ -58,7 +68,30 @@ func Start(addr, token string) error {
 		return err
 	}
 
+	_listenerMu.Lock()
+	if _listener != nil {
+		_listenerMu.Unlock()
+		_ = listener.Close()
+		return fmt.Errorf("restapi: already serving, call Stop first")
+	}
+	_listener = listener
+	_listenerMu.Unlock()
+
 	return http.Serve(listener, r)
+}
+
+// Stop closes the serving listener, which makes Start return and frees
+// the address for the next Start. It is safe to call when no server is
+// running, and to call twice.
+func Stop() {
+	_listenerMu.Lock()
+	listener := _listener
+	_listener = nil
+	_listenerMu.Unlock()
+
+	if listener != nil {
+		_ = listener.Close()
+	}
 }
 
 func hello(w http.ResponseWriter, r *http.Request) {
