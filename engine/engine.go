@@ -95,6 +95,17 @@ func Stop() error {
 		_defaultStack.Close()
 		_defaultStack.Wait()
 	}
+	// Clear every global so a later Start cannot see stale state: a Start
+	// without a preceding Insert fails with "empty key" instead of
+	// silently restarting the old key, and the cleanup Stop after a
+	// failed Start cannot close device/stack handles a previous run
+	// already closed. restapi.Stop frees the stats port so the next
+	// engine can serve it again.
+	_defaultDevice = nil
+	_defaultStack = nil
+	_defaultKey = nil
+	_defaultProxy = nil
+	restapi.Stop()
 	_engineMu.Unlock()
 	return nil
 }
@@ -187,6 +198,21 @@ func netstack(k *Key) (err error) {
 	}
 	if k.Device == "" {
 		return errors.New("empty device")
+	}
+
+	// A Start without a preceding Stop must not orphan the previous
+	// device/stack: close whatever a previous run left behind before the
+	// globals are overwritten below. Stop clears them, so this only
+	// matters for a caller that restarts without stopping — leaking the
+	// old device fd and stack goroutines would be worse than closing it.
+	if _defaultDevice != nil {
+		_defaultDevice.Close()
+		_defaultDevice = nil
+	}
+	if _defaultStack != nil {
+		_defaultStack.Close()
+		_defaultStack.Wait()
+		_defaultStack = nil
 	}
 
 	if k.TUNPreUp != "" {
